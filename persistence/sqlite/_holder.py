@@ -39,6 +39,7 @@ from persistence.sqlite._state.holders import read_only_db_uri
 from persistence.sqlite._state.health import (
     STORAGE_CORRUPT, mark_storage_corrupt, note_storage_error, storage_corrupt_reason, storage_state,
 )
+from persistence.sqlite._state.drift_cache import drift_unless_checked
 from persistence.sqlite._state.errors import (
     _DELETED_WAL_GENERATION_MSG, _DISK_IO_ERROR_MARKER, _STATE_DB_CORRUPT_MSG, _STATE_DB_GENERATION_KEY,
     _STATE_DB_REPLACED_MSG, DeletedWalGenerationError, SessionCompressionInProgressError, StateDbCorruptError,
@@ -112,9 +113,6 @@ _READ_WRITER_LOCK_TIMEOUT_S = 5.0
 # and ``_EXTRA_DENY_ROOTS`` (the pre-sandbox root, so custom-HERMES_HOME deployments are covered).
 _STATE_DB_GUARD_BYPASS = False
 _STATE_DB_GUARD_EXTRA_DENY_ROOTS: tuple[Path, ...] = ()
-
-# Stores whose last drift check was clean: file identity and ``PRAGMA schema_version`` at that time.
-_DRIFT_FREE_STORES: dict[Path, tuple[tuple[int, int], int]] = {}
 
 
 def _ensure_test_isolation(db_path: Path) -> None:
@@ -570,7 +568,7 @@ class StoreHolder:
                 self._conn = conn = self._connect_read_only(timeout=self._read_busy_timeout_s)
                 try:
                     apply_database_pragmas(conn, db_label="state.db")
-                    if self._check_drift and (drift := self._schema_drift(conn, identity)):
+                    if self._check_drift and (drift := drift_unless_checked(self.db_path, conn, identity, declared_schema_drift)):
                         raise DeclarativeDrift(drift)
                     cursor = conn.cursor()
                     self._fts_enabled = _fts_table_probe(self, cursor, "messages_fts") is True
@@ -594,21 +592,6 @@ class StoreHolder:
                 if attempt >= _READ_ONLY_IOERR_RETRY_ATTEMPTS or not transient:
                     raise
                 time.sleep(_READ_ONLY_IOERR_RETRY_BACKOFF_S)
-
-    def _schema_drift(self, conn: sqlite3.Connection, identity: Optional[tuple[int, int]]) -> Optional[str]:
-        """``declared_schema_drift``, skipped while this file's schema is the one last found complete.
-        *identity*: the file's, read before *conn* opened it. A restore into the same file is seen too:
-        SQLite's backup raises ``schema_version`` (only a version set by hand could hide it)."""
-        if identity is None:
-            return declared_schema_drift(conn)
-        # Read before the check, so a schema change during it is checked again on the next open.
-        seen = (identity, conn.execute("PRAGMA schema_version").fetchone()[0])
-        if _DRIFT_FREE_STORES.get(self.db_path) == seen:
-            return None
-        drift = declared_schema_drift(conn)
-        if drift is None:
-            _DRIFT_FREE_STORES[self.db_path] = seen
-        return drift
 
     def _connect_read_only(self, timeout: float) -> sqlite3.Connection:
         """``mode=ro`` tracked connection with Row factory. check_same_thread=False: pooled connections

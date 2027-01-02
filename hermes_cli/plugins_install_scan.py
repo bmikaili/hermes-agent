@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-PLUGIN_SCANNER_VERSION = "plugin-guard-v17"
+PLUGIN_SCANNER_VERSION = "plugin-guard-v21"
 
 # Never scanned: VCS internals, caches, vendored envs.
 EXCLUDED_DIRS = {

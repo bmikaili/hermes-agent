@@ -31,6 +31,7 @@ from .._holder import StoreHolder
 from .._schema import TITLE_SOURCE_USER
 from .._schema_ddl import _RESET_CHILD_SQL, _sql_json_extract
 from .._state.common import _shape_preview
+from .._state.packed_rows import fetch_rows
 from ._store import stored_reads
 from ._store.compression import _compression_tip_on, reopen_if_explicitly_closed
 from ._store.core import is_kanban_owned_session, retag_kanban_worker_sessions
@@ -1156,18 +1157,20 @@ class SQLiteSessionRepository:
             started_at = "NULL AS started_at" if absent_optional_columns(holder, "session_admissions") else "started_at"
         with refusals(holder), holder._read_ctx() as conn:
             target_expr = local_policy_target_expr('m.value')
-            rows = conn.execute(
+            rows = fetch_rows(
+                conn,
                 "SELECT s.id, s.source, s.title, s.started_at, s.ended_at, s.message_count, s.model, s.hidden, "
                 "s.archived, s.runtime_revision, s.runtime_generation, "
                 f"(SELECT t.ended_at FROM state_meta m JOIN sessions t ON t.id = {target_expr} "
                 f"WHERE m.key GLOB {LOCAL_POLICY_GLOB_LITERAL} "
                 "AND m.key >= ? || s.id AND m.key <= ? || s.id) AS target_ended_at "
                 "FROM sessions s WHERE s.id IN (SELECT value FROM json_each(?))",
-                (POLICY_PREFIX, POLICY_PREFIX, ids)).fetchall()
-            pending = conn.execute(
+                (POLICY_PREFIX, POLICY_PREFIX, ids))
+            pending = fetch_rows(
+                conn,
                 f"SELECT target_session_id, admission_id, seq, status, {started_at} FROM session_admissions "
                 "WHERE target_session_id IN (SELECT value FROM json_each(?)) "
-                "AND status IN ('queued','started','unknown') ORDER BY seq", (ids,)).fetchall()
+                "AND status IN ('queued','started','unknown') ORDER BY seq", (ids,))
         by_session: dict[SessionId, list[PendingAdmissionRef]] = {}
         for row in pending:
             by_session.setdefault(SessionId(row['target_session_id']), []).append(

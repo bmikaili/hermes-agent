@@ -4,6 +4,7 @@ the page the app opens a chat with must ask for their rows in chunks then, and a
 import json
 import sqlite3
 from contextlib import closing
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,12 +13,15 @@ from persistence.sqlite._state import packed_rows
 from persistence.sqlite.conversation._store.local import POLICY_PREFIX
 from persistence.sqlite.conversation._store.messages import append_messages_batch, get_messages, get_messages_as_conversation
 from persistence.sqlite.conversation._store.sessions import create_session, list_sessions_rich
+from persistence.sqlite.conversation.sessions import SQLiteSessionRepository
 
 READS = {
     "chat list": lambda holder: list_sessions_rich(
         holder, limit=200, compact_rows=True, order_by_last_active=True, include_pinned=True),
     "history": lambda holder: get_messages_as_conversation(holder, "chat"),
     "opened chat": lambda holder: get_messages(holder, "chat", include_compacted=True, tool_preview_chars=100),
+    "open chats": lambda holder: SQLiteSessionRepository.live_listing_facts(
+        SimpleNamespace(_store=SimpleNamespace(holder=lambda: holder)), [f"c{n}" for n in range(50)]),
     "plain page": lambda holder: get_messages(holder, "chat"),
 }
 
